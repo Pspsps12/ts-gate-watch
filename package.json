@@ -1,0 +1,56 @@
+{
+  "name": "ts-gate-watch",
+  "version": "0.1.0",
+  "description": "Zero-dependency, incremental, diagnostic-gated watch CLI for Node.js 24+ native TypeScript execution powered by TypeScript 7.1+",
+  "type": "module",
+  "license": "MIT",
+  "types": "./dist/index.d.ts",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "bin": {
+    "ts-gate-watch": "./dist/cli.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "peerDependencies": {
+    "typescript": ">=7.1.0",
+    "tsx": ">=4.0.0"
+  },
+  "peerDependenciesMeta": {
+    "tsx": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "tsx": "^4.23.16",
+    "typescript": "7.1.2"
+  },
+  "scripts": {
+    "build": "node -e \"import('node:fs').then(fs => fs.rmSync('dist', { recursive: true, force: true }))\" && tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "pretest": "npm run build",
+    "test": "node --test test/checker.test.ts test/watcher.test.ts test/supervisor.test.ts test/cli.test.ts test/integration.test.ts",
+    "prepublishOnly": "npm run build && npm run typecheck && npm test"
+  },
+  "keywords": [
+    "typescript",
+    "ts7",
+    "watch",
+    "node24",
+    "type-stripping",
+    "cli",
+    "zero-dependency",
+    "incremental"
+  ]
+}
