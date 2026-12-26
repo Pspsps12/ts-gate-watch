@@ -38,21 +38,24 @@ describe("ProjectWatcher", () => {
     });
     watcher.start();
 
-    for (const file of ["a.ts", "b.mts", "c.cts", "d.json", "skip.js"]) {
+    for (const file of ["a.ts", "b.mts", "c.cts", "d.tsx", "e.jsx", "f.js", "g.mjs", "h.cjs", "d.json", "skip.txt"]) {
       writeFileSync(path.join(src, file), "{}");
     }
     writeFileSync(path.join(cwd, "other.json"), "{}");
     writeFileSync(path.join(cwd, "other.env"), "VALUE=ignored");
     await waitFor(() => {
       const files = new Set(batches.flatMap((batch) => batch.files).map((file) => path.basename(file)));
-      return files.size === 4 ? files : undefined;
+      return files.size === 9 ? files : undefined;
     }, {
       label: "relevant extension batch",
       diagnostics: () => batches,
     });
     const firstFiles = batches.flatMap((batch) => batch.files).map((file) => path.basename(file));
-    assert.deepEqual(new Set(firstFiles), new Set(["a.ts", "b.mts", "c.cts", "d.json"]));
-    assert.ok(!firstFiles.includes("skip.js"));
+    assert.deepEqual(
+      new Set(firstFiles),
+      new Set(["a.ts", "b.mts", "c.cts", "d.tsx", "e.jsx", "f.js", "g.mjs", "h.cjs", "d.json"]),
+    );
+    assert.ok(!firstFiles.includes("skip.txt"));
 
     const beforeConfig = batches.length;
     const temporaryConfig = `${tsconfig}.tmp`;
@@ -187,6 +190,33 @@ describe("ProjectWatcher", () => {
     t.after(() => missingWatcher.close());
     missingWatcher.start();
     assert.ok(errors.some((error) => error.message.includes("does not exist")));
+  });
+
+  it("starts watching a missing directory after it is created", timeout, async (t) => {
+    const cwd = createTempDir();
+    mkdirSync(path.join(cwd, "src"));
+    const missing = path.join(cwd, "src", "created-later");
+    const batches: WatchBatch[] = [];
+    const watcher = new ProjectWatcher({
+      watchDirs: [missing],
+      tsconfigPath: path.join(cwd, "tsconfig.json"),
+      cwd,
+      delayMs: 30,
+      onChange: onBatch(batches),
+    });
+    t.after(async () => {
+      watcher.close();
+      await cleanupWithRetry(cwd);
+    });
+
+    watcher.start();
+    mkdirSync(missing);
+    writeFileSync(path.join(missing, "created.ts"), "export const value = 1;");
+
+    await waitFor(
+      () => batches.flatMap((batch) => batch.files).some((file) => file === path.join(missing, "created.ts")),
+      { label: "missing watch directory creation", timeoutMs: 5_000, diagnostics: () => batches },
+    );
   });
 
   it("coalesces bursts and close clears pending timers and listeners", timeout, async (t) => {

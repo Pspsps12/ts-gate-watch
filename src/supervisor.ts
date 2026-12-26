@@ -21,7 +21,7 @@ export interface ChildSupervisorOptions {
   envFile?: string | undefined;
   /** Additional arguments appended after the entry file. */
   nodeArgs?: readonly string[] | undefined;
-  /** Graceful SIGTERM wait before SIGKILL fallback in milliseconds (default: 5000). */
+  /** Graceful SIGTERM wait before SIGKILL fallback in milliseconds (default: 10000). */
   killTimeoutMs?: number | undefined;
   /** Working directory for the child process. */
   cwd?: string | undefined;
@@ -36,6 +36,10 @@ export interface ChildSupervisorOptions {
         error?: Error,
       ) => void)
     | undefined;
+  /** Called before a graceful shutdown attempt begins. */
+  onGracefulShutdown?: ((killTimeoutMs: number) => void) | undefined;
+  /** Called immediately before the child is force-killed. */
+  onForceKill?: ((reason: "timeout" | "forced") => void) | undefined;
 }
 
 export function resolveTsxImportUrl(cwd: string): string {
@@ -158,6 +162,8 @@ export class ChildSupervisor {
   private readonly cwd: string | undefined;
   private readonly env: NodeJS.ProcessEnv | undefined;
   private readonly onExit: ChildSupervisorOptions["onExit"];
+  private readonly onGracefulShutdown: ChildSupervisorOptions["onGracefulShutdown"];
+  private readonly onForceKill: ChildSupervisorOptions["onForceKill"];
 
   private child: ChildProcess | undefined;
   private exitPromise: Promise<void> | undefined;
@@ -172,10 +178,12 @@ export class ChildSupervisor {
       this.runtime === "tsx" ? resolveTsxImportUrl(options.cwd ?? process.cwd()) : undefined;
     this.envFile = options.envFile;
     this.nodeArgs = options.nodeArgs ?? [];
-    this.killTimeoutMs = options.killTimeoutMs ?? 5000;
+    this.killTimeoutMs = options.killTimeoutMs ?? 10_000;
     this.cwd = options.cwd;
     this.env = options.env;
     this.onExit = options.onExit;
+    this.onGracefulShutdown = options.onGracefulShutdown;
+    this.onForceKill = options.onForceKill;
   }
 
   /**
@@ -234,8 +242,12 @@ export class ChildSupervisor {
         if (this.stoppingChild === child) {
           this.stoppingChild = undefined;
         }
-        this.onExit?.(code, signal, expected, error);
         resolve();
+        try {
+          this.onExit?.(code, signal, expected, error);
+        } catch {
+          // Public callbacks must not affect process exit or supervisor shutdown.
+        }
       };
 
       const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
@@ -255,6 +267,11 @@ export class ChildSupervisor {
    */
   forceKill(): void {
     if (this.child !== undefined && this.isRunning()) {
+      try {
+        this.onForceKill?.("forced");
+      } catch {
+        // Lifecycle callbacks must not affect force-kill behavior.
+      }
       sendSignal(this.child, "SIGKILL");
     }
   }
@@ -295,6 +312,11 @@ export class ChildSupervisor {
   private async terminateChild(child: ChildProcess, exitPromise: Promise<void>): Promise<void> {
     let killTimer: NodeJS.Timeout | undefined;
     try {
+      try {
+        this.onGracefulShutdown?.(this.killTimeoutMs);
+      } catch {
+        // Lifecycle callbacks must not affect graceful shutdown.
+      }
       if (process.platform === "win32" && child.connected) {
         try {
           child.send(WINDOWS_SHUTDOWN_MESSAGE);
@@ -309,6 +331,11 @@ export class ChildSupervisor {
         killTimer = setTimeout(() => {
           killTimer = undefined;
           if (child.exitCode === null && child.signalCode === null) {
+            try {
+              this.onForceKill?.("timeout");
+            } catch {
+              // Lifecycle callbacks must not affect force-kill behavior.
+            }
             sendSignal(child, "SIGKILL");
           }
           resolve();

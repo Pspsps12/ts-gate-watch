@@ -76,7 +76,7 @@ export async function startWatch(options: WatchOptions): Promise<WatchHandle> {
       ? options.watchDirs.map((d) => path.resolve(cwd, d))
       : [path.dirname(entry)];
   const delayMs = options.delayMs ?? 150;
-  const killTimeoutMs = options.killTimeoutMs ?? 5000;
+  const killTimeoutMs = options.killTimeoutMs ?? 10_000;
   const clear = options.clear ?? false;
   const quiet = options.quiet ?? false;
   const verbose = options.verbose ?? false;
@@ -94,8 +94,28 @@ export async function startWatch(options: WatchOptions): Promise<WatchHandle> {
     killTimeoutMs,
     cwd,
     env: options.env,
+    onGracefulShutdown: (timeoutMs) => {
+      logger.info(
+        `[ts-gate-watch] Graceful shutdown attempt started; waiting up to ${timeoutMs}ms for the child to exit.`,
+      );
+    },
+    onForceKill: (reason) => {
+      if (reason === "timeout") {
+        logger.error(
+          "[ts-gate-watch] Graceful shutdown timed out. Force-killing the child with SIGKILL.",
+        );
+      } else {
+        logger.error("[ts-gate-watch] Force-stop requested. Force-killing the child with SIGKILL.");
+      }
+    },
     onExit: (code, signal, expected, error) => {
-      options.onChildExit?.(code, signal);
+      try {
+        options.onChildExit?.(code, signal);
+      } catch (err) {
+        logger.error(
+          `[ts-gate-watch] onChildExit callback failed: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
       if (error !== undefined && !shuttingDown) {
         logger.error(`[ts-gate-watch] Failed to spawn process: ${error.message}`);
       } else if (!expected && !shuttingDown) {
@@ -171,7 +191,13 @@ export async function startWatch(options: WatchOptions): Promise<WatchHandle> {
     if (shuttingDown) return;
 
     lastCheckResult = result;
-    options.onCheck?.(result, batch);
+    try {
+      options.onCheck?.(result, batch);
+    } catch (err) {
+      logger.error(
+        `[ts-gate-watch] onCheck callback failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
 
     if (!result.ok) {
       const errorCount = result.diagnostics.filter((d) => d.category === "error").length;
@@ -274,7 +300,6 @@ export async function startWatch(options: WatchOptions): Promise<WatchHandle> {
   const onSignal = (signal: NodeJS.Signals) => {
     signalCount++;
     if (signalCount > 1) {
-      logger.error(`\n[ts-gate-watch] Received second ${signal}. Force-stopping...`);
       supervisor.forceKill();
       process.exit(signalExitCode(signal));
     }

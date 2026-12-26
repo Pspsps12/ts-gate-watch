@@ -57,7 +57,7 @@ export interface WatchOptions {
   ignore?: readonly string[] | undefined;
   /** Debounce window in milliseconds (default: 150). */
   delayMs?: number | undefined;
-  /** Graceful SIGTERM wait before SIGKILL fallback in milliseconds (default: 5000). */
+  /** Graceful SIGTERM wait before SIGKILL fallback in milliseconds (default: 10000). */
   killTimeoutMs?: number | undefined;
   /** Additional arguments passed through to the child Node.js process after `--`. */
   nodeArgs?: readonly string[] | undefined;

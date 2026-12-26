@@ -29,7 +29,17 @@ interface NormalizedPathInfo {
 
 type IgnoreMatcher = (info: NormalizedPathInfo) => boolean;
 
-const RELEVANT_EXTENSIONS = new Set([".ts", ".mts", ".cts", ".json"]);
+const RELEVANT_EXTENSIONS = new Set([
+  ".ts",
+  ".tsx",
+  ".mts",
+  ".cts",
+  ".js",
+  ".jsx",
+  ".mjs",
+  ".cjs",
+  ".json",
+]);
 const ALWAYS_IGNORED_SEGMENTS = new Set(["node_modules", ".git"]);
 const TEMP_FILE_PATTERNS = [
   /\.sw[px]$/i,
@@ -81,6 +91,16 @@ function normalizeForCompare(filePath: string): string {
 function isWithinDir(targetPath: string, parentDir: string): boolean {
   const rel = path.relative(parentDir, targetPath);
   return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+}
+
+function findNearestExistingAncestor(targetPath: string): string | undefined {
+  let current = path.resolve(targetPath);
+  while (true) {
+    if (existsSync(current)) return current;
+    const parent = path.dirname(current);
+    if (parent === current) return undefined;
+    current = parent;
+  }
 }
 
 function isTempFile(fileName: string): boolean {
@@ -170,6 +190,14 @@ export class ProjectWatcher {
     for (const dir of sortedDirs) {
       if (!existsSync(dir)) {
         this.onError?.(new Error(`Watch directory does not exist: ${dir}`));
+        const existingAncestor = findNearestExistingAncestor(dir);
+        if (
+          existingAncestor !== undefined &&
+          !recursiveRoots.some((root) => isWithinDir(existingAncestor, root))
+        ) {
+          recursiveRoots.push(existingAncestor);
+          this.attachWatcher(existingAncestor, true, (resolved) => this.handleEvent(resolved));
+        }
         continue;
       }
       if (recursiveRoots.some((root) => isWithinDir(dir, root))) {
@@ -181,7 +209,10 @@ export class ProjectWatcher {
 
     // Watch tsconfig.json and --env-file via their parent directories to survive
     // atomic-rename saves, deduplicating dirs already covered by a watcher.
-    const exactFileParents = new Map<string, { dir: string; keys: Set<string>; paths: Map<string, string> }>();
+    const exactFileParents = new Map<
+      string,
+      { dir: string; recursive: boolean; keys: Set<string>; paths: Map<string, string> }
+    >();
     const registerExactFile = (filePath: string, fileKey: string) => {
       const parentDir = path.dirname(filePath);
       if (recursiveRoots.some((root) => isWithinDir(filePath, root))) {
@@ -189,12 +220,22 @@ export class ProjectWatcher {
       }
       if (!existsSync(parentDir)) {
         this.onError?.(new Error(`Parent directory does not exist for watched file: ${filePath}`));
+        const existingAncestor = findNearestExistingAncestor(parentDir);
+        if (existingAncestor === undefined) return;
+        const parentKey = normalizeForCompare(existingAncestor);
+        let entry = exactFileParents.get(parentKey);
+        if (entry === undefined) {
+          entry = { dir: existingAncestor, recursive: true, keys: new Set(), paths: new Map() };
+          exactFileParents.set(parentKey, entry);
+        }
+        entry.keys.add(fileKey);
+        entry.paths.set(fileKey, filePath);
         return;
       }
       const parentKey = normalizeForCompare(parentDir);
       let entry = exactFileParents.get(parentKey);
       if (entry === undefined) {
-        entry = { dir: parentDir, keys: new Set(), paths: new Map() };
+        entry = { dir: parentDir, recursive: false, keys: new Set(), paths: new Map() };
         exactFileParents.set(parentKey, entry);
       }
       entry.keys.add(fileKey);
@@ -207,7 +248,7 @@ export class ProjectWatcher {
     }
 
     for (const entry of exactFileParents.values()) {
-      this.attachWatcher(entry.dir, false, (resolved) => {
+      this.attachWatcher(entry.dir, entry.recursive, (resolved) => {
         const key = normalizeForCompare(resolved);
         const exact = entry.paths.get(key);
         if (exact !== undefined) {

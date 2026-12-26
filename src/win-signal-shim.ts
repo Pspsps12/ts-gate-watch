@@ -21,7 +21,13 @@ if (typeof process.send === "function") {
     process.off("SIGINT", markSignalReceived);
     process.off("SIGTERM", markSignalReceived);
 
+    const hasSigtermHandler = process.listenerCount("SIGTERM") > 0;
+    const hasSigintHandler = process.listenerCount("SIGINT") > 0;
+
     if (shutdownDispatched) {
+      if (!hasSigtermHandler && !hasSigintHandler) {
+        process.exit(0);
+      }
       return;
     }
     shutdownDispatched = true;

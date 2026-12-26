@@ -26,7 +26,7 @@ Options:
   -w, --watch <dir>           Directory to watch recursively (repeatable; defaults to entry dir)
   -i, --ignore <pattern>      Ignore glob or path segment (repeatable)
   -d, --delay <ms>            Debounce window in ms (default: 150)
-      --kill-timeout <ms>     Graceful SIGTERM wait before SIGKILL in ms (default: 5000)
+      --kill-timeout <ms>     Graceful SIGTERM wait before SIGKILL in ms (default: 10000)
       --clear                 Clear terminal before each check cycle
       --quiet                 Suppress informational status messages
       --verbose               Print debug messages

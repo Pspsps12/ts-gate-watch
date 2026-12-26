@@ -43,6 +43,35 @@ async function closeHandle(handle: WatchHandle | undefined): Promise<void> {
 }
 
 describe("watch lifecycle integration", () => {
+  it("starts the child even if the onCheck callback throws", timeout, async (t) => {
+    const app = await createFixtureApp();
+    let handle: WatchHandle | undefined;
+    t.after(async () => {
+      await closeHandle(handle);
+      await app.cleanup();
+    });
+
+    handle = await startWatch({
+      entry: app.entryFile,
+      project: app.tsconfigFile,
+      watchDirs: [app.srcDir],
+      cwd: app.dir,
+      handleSignals: false,
+      color: false,
+      logger: silentLogger(),
+      onCheck: () => {
+        throw new Error("callback failed");
+      },
+    });
+    await handle.ready;
+
+    const response = await waitFor(() => readServer(app), {
+      label: "HTTP server after throwing onCheck callback",
+      diagnostics: () => ({ result: handle?.lastCheckResult }),
+    });
+    assert.equal(response.greeting, "default");
+  });
+
   it("colors the default logger prefix when color is enabled", timeout, async (t) => {
     const app = await createFixtureApp();
     const output: string[] = [];

@@ -91,7 +91,13 @@ process.on("SIGTERM", () => process.exit(0));
 setInterval(() => {}, 1000);
 `,
     );
-    const supervisor = new ChildSupervisor({ entry, cwd: dir, nodeArgs: ["--flag=value"] });
+    const gracefulWaits: number[] = [];
+    const supervisor = new ChildSupervisor({
+      entry,
+      cwd: dir,
+      nodeArgs: ["--flag=value"],
+      onGracefulShutdown: (timeoutMs) => gracefulWaits.push(timeoutMs),
+    });
     t.after(async () => {
       await supervisor.stop();
       await cleanupWithRetry(dir);
@@ -109,6 +115,7 @@ setInterval(() => {}, 1000);
     }, { label: "child argument capture" });
     assert.deepEqual(JSON.parse(readFileSync(resultFile, "utf8")), ["--flag=value"]);
     await supervisor.stop();
+    assert.deepEqual(gracefulWaits, [10_000]);
     assert.equal(supervisor.isRunning(), false);
     assert.equal(supervisor.pid, undefined);
   });
@@ -154,11 +161,15 @@ setInterval(() => {}, 1000);
 `,
     );
     const exits: number[] = [];
+    const shutdownAttempts: number[] = [];
+    const forceKills: string[] = [];
     const supervisor = new ChildSupervisor({
       entry,
       cwd: dir,
       killTimeoutMs: 2_000,
       onExit: (code) => exits.push(code ?? -1),
+      onGracefulShutdown: (timeoutMs) => shutdownAttempts.push(timeoutMs),
+      onForceKill: (reason) => forceKills.push(reason),
     });
     t.after(async () => {
       await supervisor.stop();
@@ -168,6 +179,8 @@ setInterval(() => {}, 1000);
     await waitFor(() => supervisor.isRunning(), { label: "signal handler child start" });
     await supervisor.stop();
     assert.deepEqual(exits, [42]);
+    assert.deepEqual(shutdownAttempts, [2_000]);
+    assert.deepEqual(forceKills, []);
     assert.equal(supervisor.isRunning(), false);
   });
 
@@ -190,11 +203,15 @@ setInterval(() => {}, 1000);
     const dir = mkdtempSync(path.join(tmpdir(), "ts-gate-supervisor-kill-"));
     const entry = writeChild(dir, `process.on("SIGTERM", () => {});\nsetInterval(() => {}, 1000);\n`);
     const exits: { code: number | null; signal: NodeJS.Signals | null }[] = [];
+    const shutdownAttempts: number[] = [];
+    const forceKills: string[] = [];
     const supervisor = new ChildSupervisor({
       entry,
       cwd: dir,
       killTimeoutMs: 100,
       onExit: (code, signal) => exits.push({ code, signal }),
+      onGracefulShutdown: (timeoutMs) => shutdownAttempts.push(timeoutMs),
+      onForceKill: (reason) => forceKills.push(reason),
     });
     t.after(async () => {
       await supervisor.stop();
@@ -208,6 +225,30 @@ setInterval(() => {}, 1000);
     assert.equal(supervisor.isRunning(), false);
     assert.equal(exits.length, 1);
     assert.ok(exits[0]?.signal === "SIGKILL" || exits[0]?.code !== null);
+    assert.deepEqual(shutdownAttempts, [100]);
+    assert.deepEqual(forceKills, ["timeout"]);
+  });
+
+  it("reports an explicit force-kill request", timeout, async (t) => {
+    const dir = mkdtempSync(path.join(tmpdir(), "ts-gate-supervisor-force-"));
+    const entry = writeChild(dir, `process.on("SIGTERM", () => {});\nsetInterval(() => {}, 1000);\n`);
+    const forceKills: string[] = [];
+    const supervisor = new ChildSupervisor({
+      entry,
+      cwd: dir,
+      onForceKill: (reason) => forceKills.push(reason),
+    });
+    t.after(async () => {
+      await supervisor.stop();
+      await cleanupWithRetry(dir);
+    });
+
+    supervisor.start();
+    await waitFor(() => supervisor.isRunning(), { label: "explicit force-kill child start" });
+    supervisor.forceKill();
+    await supervisor.stop();
+
+    assert.deepEqual(forceKills, ["forced"]);
   });
 
   it("surfaces ENOENT spawn errors for an invalid working directory", timeout, async () => {
@@ -243,6 +284,28 @@ setInterval(() => {}, 1000);
     supervisor.start();
     await waitFor(() => exits.length > 0, { label: "unexpected child crash" });
     assert.deepEqual(exits, [{ code: 7, signal: null, expected: false }]);
+    assert.equal(supervisor.isRunning(), false);
+  });
+
+  it("does not let an onExit callback throw block process shutdown", timeout, async (t) => {
+    const dir = mkdtempSync(path.join(tmpdir(), "ts-gate-supervisor-exit-callback-"));
+    const entry = writeChild(dir, `process.on("SIGTERM", () => process.exit(0));\nsetInterval(() => {}, 1000);\n`);
+    const supervisor = new ChildSupervisor({
+      entry,
+      cwd: dir,
+      killTimeoutMs: 2_000,
+      onExit: () => {
+        throw new Error("exit callback failed");
+      },
+    });
+    t.after(async () => {
+      await supervisor.stop();
+      await cleanupWithRetry(dir);
+    });
+
+    supervisor.start();
+    await waitFor(() => supervisor.isRunning(), { label: "exit callback child start" });
+    await assert.doesNotReject(supervisor.stop());
     assert.equal(supervisor.isRunning(), false);
   });
 
