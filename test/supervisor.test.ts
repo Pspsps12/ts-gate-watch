@@ -309,6 +309,33 @@ setInterval(() => {}, 1000);
     assert.equal(supervisor.isRunning(), false);
   });
 
+  it("Windows IPC shim preserves external SIGTERM behavior when there is no app handler", timeout, async (t) => {
+    const shim = path.resolve(import.meta.dirname, "../dist/win-signal-shim.js");
+    const shimUrl = pathToFileURL(shim).href;
+    const dir = mkdtempSync(path.join(tmpdir(), "ts-gate-shim-external-"));
+    const entry = writeChild(dir, `process.send?.("ready");\nsetInterval(() => {}, 1000);\n`);
+    const child = fork(entry, [], { execArgv: [`--import=${shimUrl}`], silent: true });
+    const closed = new Promise<void>((resolve) => child.once("close", () => resolve()));
+    t.after(async () => {
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      await closed;
+      await cleanupWithRetry(dir);
+    });
+    child.stdout?.resume();
+    child.stderr?.resume();
+    await waitFor(
+      () => new Promise<boolean>((resolve) =>
+        child.once("message", (message) => resolve(message === "ready")),
+      ),
+      { label: "external signal shim readiness" },
+    );
+    const exit = new Promise<NodeJS.Signals | null>((resolve) =>
+      child.once("exit", (_code, signal) => resolve(signal)),
+    );
+    child.kill("SIGTERM");
+    assert.equal(await exit, "SIGTERM");
+  });
+
   it("Windows IPC shim awaits async SIGTERM handlers and guards SIGINT double dispatch", timeout, async (t) => {
     const shim = path.resolve(import.meta.dirname, "../dist/win-signal-shim.js");
     const shimUrl = pathToFileURL(shim).href;

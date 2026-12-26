@@ -6,20 +6,34 @@ if (typeof process.send === "function") {
 
   let shutdownDispatched = false;
 
-  // On Windows Ctrl+C, the console broadcasts SIGINT to the child directly.
-  // Track it so the watcher's IPC shutdown message does not invoke both
-  // SIGINT and SIGTERM handlers back-to-back.
-  const markSignalReceived = (): void => {
+  // On Windows, console signals can reach the child independently of the
+  // watcher's IPC shutdown message. Track them so IPC shutdown does not invoke
+  // the application's handlers twice.
+  const markSignalReceived = (signal: "SIGINT" | "SIGTERM"): void => {
     shutdownDispatched = true;
+    process.off("SIGINT", onSigint);
+    process.off("SIGTERM", onSigterm);
+
+    const appHasHandler =
+      process.listenerCount("SIGINT") > 0 || process.listenerCount("SIGTERM") > 0;
+    if (!appHasHandler) {
+      process.exit(signal === "SIGINT" ? 130 : 143);
+    }
   };
-  process.once("SIGINT", markSignalReceived);
-  process.once("SIGTERM", markSignalReceived);
+  const onSigint = (): void => {
+    markSignalReceived("SIGINT");
+  };
+  const onSigterm = (): void => {
+    markSignalReceived("SIGTERM");
+  };
+  process.once("SIGINT", onSigint);
+  process.once("SIGTERM", onSigterm);
 
   const onMessage = (msg: unknown): void => {
     if (msg !== SHUTDOWN_MESSAGE) return;
     process.off("message", onMessage);
-    process.off("SIGINT", markSignalReceived);
-    process.off("SIGTERM", markSignalReceived);
+    process.off("SIGINT", onSigint);
+    process.off("SIGTERM", onSigterm);
 
     const hasSigtermHandler = process.listenerCount("SIGTERM") > 0;
     const hasSigintHandler = process.listenerCount("SIGINT") > 0;

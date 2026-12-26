@@ -95,7 +95,7 @@ Arguments after `--` are passed to Node.js after the entry file.
 | `-h, --help` | Print CLI help | — |
 | `-v, --version` | Print the package version | — |
 
-The default ignore set always excludes `node_modules`, `.git`, and temporary/swap files. Watched files are restricted to `.ts`, `.mts`, `.cts`, and `.json`.
+The default ignore set always excludes `node_modules`, `.git`, and temporary/swap files. Watched files are restricted to `.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `.cjs`, and `.json`.
 
 Plain ignore values are matched by path segment:
 
